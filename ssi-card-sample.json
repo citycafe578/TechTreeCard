@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "profile": {
+    "name": "Example Developer",
+    "intro": "一張用來試玩 ASCII 技能樹的範例名片。"
+  },
+  "nodes": [
+    {
+      "id": "n0",
+      "title": "Web 開發",
+      "tags": [
+        "Web"
+      ]
+    },
+    {
+      "id": "n1",
+      "title": "互動式技能樹",
+      "parentIds": [
+        "n0"
+      ],
+      "category": "experience",
+      "desc": "在瀏覽器中呈現技能與依賴關係。",
+      "tags": [
+        "ASCII",
+        "JavaScript"
+      ]
+    }
+  ]
+}
