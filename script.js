@@ -4,6 +4,7 @@ const LEGACY_STORAGE_KEY = 'mySkillTreeMaster';
 
 let currentNodeData = null;
 let isEditingProfile = false;
+let isEditingNode = false;
 let isPreviewMode = false; 
 let currentViewingCard = null;
 let pendingImportData = null;
@@ -71,8 +72,39 @@ if (key !== 'id' && !fields.has(key)) sharedData.profile[key] = '';
 }
 
 function updateIdentityCard() {
-    document.getElementById('identity-name').textContent = profileData.name || 'YOUR NAME';
-    document.getElementById('identity-org').textContent = profileData.org || 'Personal Technology Tree';
+    document.getElementById('text-profile-name').textContent = profileData.name || 'YOUR NAME';
+    document.getElementById('text-profile-org').textContent = profileData.org || 'Personal Technology Tree';
+    renderTextNodes();
+}
+
+function renderTextNodes() {
+    const term = document.getElementById('search-input').value.trim().toLowerCase();
+    const names = new Map(nodes.map(node => [node.id, node.title || 'Untitled']));
+    const list = document.getElementById('text-node-list');
+    const focusedId = list.contains(document.activeElement) ? document.activeElement.dataset.nodeId : null;
+    const rows = nodes.filter(node => !term || node.tags.some(tag => tag.toLowerCase().includes(term)))
+        .map(node => {
+            const row = document.createElement('li');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.dataset.nodeId = node.id;
+            button.textContent = names.get(node.id);
+            button.addEventListener('click', () => openCardPanel(node.mesh));
+            row.append(button);
+            const parents = node.parentIds.filter(id => names.has(id));
+            if (parents.length) {
+                const deps = document.createElement('span');
+                deps.className = 'text-dependencies';
+                deps.textContent = 'Depends on ' + parents.map(id => names.get(id)).join(', ');
+                row.append(deps);
+            }
+            return row;
+        });
+    list.replaceChildren(...rows);
+    if (focusedId) rows.find(row => row.firstElementChild.dataset.nodeId === focusedId)?.firstElementChild.focus();
+    const empty = document.getElementById('text-empty');
+    empty.hidden = rows.length > 0;
+    empty.textContent = term ? 'No matching nodes.' : 'No nodes yet.';
 }
 
 function writeCardBook(cards) {
@@ -97,11 +129,10 @@ function setPreviewMode(enabled) {
     document.getElementById('add-node-btn').style.display = enabled ? 'none' : 'block';
     document.getElementById('edit-mode-btn').style.display = enabled ? 'none' : 'block';
     document.getElementById('share-btn').style.display = enabled ? 'none' : 'block';
-    document.getElementById('share-options').style.display = enabled ? 'none' : 'flex';
-    document.getElementById('export-btn').style.display = enabled ? 'none' : 'block';
-    document.getElementById('import-btn').style.display = enabled ? 'none' : 'block';
-    document.getElementById('info-panel').style.display = 'none';
+    document.getElementById('share-options').hidden = enabled;
+    document.getElementById('file-commands-btn').style.display = enabled ? 'none' : 'block';
     updateQuickSave();
+    openCardPanel(centerSphere);
 }
 
 function isValidCardData(data) {
@@ -119,6 +150,7 @@ function loadCardIntoEditor(cardData) {
 }
 
 // Share-link parameters
+//   #d   compact card -> raw DEFLATE -> base64url (fragment stays in the browser)
 //   z    compact card -> ZipURL                       (ZipURL output percent-encoded by the URL)
 //   zb   compact card -> ZipURL -> UTF-8 -> base64url (much shorter when the text is CJK:
 //                                                      percent-encoding costs 9 chars per CJK
@@ -129,18 +161,27 @@ const SHARE_PARAM_ZIP = 'z';
 const SHARE_PARAM_ZIP_B64 = 'zb';
 const SHARE_PARAM_COMPACT = 'c';
 const SHARE_PARAM_LEGACY = 'card';
+const SHARE_PARAM_DEFLATE = 'd';
+const MAX_SHARE_BYTES = 2 * 1024 * 1024;
 
-function textToBase64Url(text) {
-    const bytes = new TextEncoder().encode(text);
+function bytesToBase64Url(bytes) {
     let binary = '';
     bytes.forEach(byte => { binary += String.fromCharCode(byte); });
     return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function base64UrlToText(encoded) {
+function base64UrlToBytes(encoded) {
     const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - encoded.length % 4) % 4);
     const binary = atob(base64);
-    return new TextDecoder().decode(Uint8Array.from(binary, character => character.charCodeAt(0)));
+    return Uint8Array.from(binary, character => character.charCodeAt(0));
+}
+
+function textToBase64Url(text) {
+    return bytesToBase64Url(new TextEncoder().encode(text));
+}
+
+function base64UrlToText(encoded) {
+    return new TextDecoder().decode(base64UrlToBytes(encoded));
 }
 
 function decodeCardLegacy(encodedCard) {
@@ -164,7 +205,7 @@ function compactCard(card) {
         n: card.nodes.map(node => [
             node.title || '',
             node.desc || '',
-            (node.tags || []).join(','),
+            (node.tags || []).some(tag => tag.includes(',')) ? node.tags : (node.tags || []).join(','),
             Math.max(0, CATEGORY_CODES.indexOf(node.category || 'skill')),
             node.level || 2,
             (node.parentIds || []).map(id => indexById.has(id) ? indexById.get(id) : -1) // -1 = center
@@ -186,7 +227,8 @@ function expandCard(data) {
             const parentIds = (row[5] || []).map(p => (p >= 0 && ids[p]) ? ids[p] : 'center');
             return {
                 id: ids[i], parentIds: parentIds.length ? parentIds : ['center'],
-                title: row[0], desc: row[1], tags: row[2] ? row[2].split(',') : [],
+                title: row[0], desc: row[1] || '',
+                tags: Array.isArray(row[2]) ? row[2] : row[2] ? row[2].split(',') : [],
                 category: CATEGORY_CODES[row[3]] || 'skill', level: row[4] || 2
                 // older share links also carried x / y / z in row[6..8]; positions are regenerated now
             };
@@ -195,8 +237,8 @@ function expandCard(data) {
 }
 
 // Returns [paramName, paramValue]: whichever candidate gives the shortest final URL.
-function encodeCardForUrl(cardData) {
-    const json = JSON.stringify(compactCard(cardData));
+function encodeCardForUrl(compact) {
+    const json = JSON.stringify(compact);
     const candidates = [[SHARE_PARAM_COMPACT, textToBase64Url(json)]];
     if (typeof ZipURL !== 'undefined') {
         try {
@@ -211,6 +253,47 @@ function encodeCardForUrl(cardData) {
     }
     const size = pair => new URLSearchParams([pair]).toString().length;
     return candidates.reduce((best, candidate) => size(candidate) < size(best) ? candidate : best);
+}
+
+async function encodeDeflateCard(compact) {
+    const rows = compact.n.map(([title, desc, tags, category, level, parents]) => {
+        const values = [
+            title, desc, tags, category, level === 2 ? 0 : level,
+            parents.length === 1 && parents[0] === -1 ? null : parents
+        ];
+        while (values.length > 1 && (!values.at(-1) || values.at(-1).length === 0)) values.pop();
+        return values;
+    });
+    const bytes = new TextEncoder().encode(JSON.stringify([compact.p, rows]));
+    if (bytes.length > MAX_SHARE_BYTES) return '';
+    try {
+        if (typeof DecompressionStream === 'undefined') return '';
+        const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+        return bytesToBase64Url(new Uint8Array(await new Response(stream).arrayBuffer()));
+    } catch {
+        return ''; // Browsers without raw DEFLATE can still generate the legacy formats.
+    }
+}
+
+async function decodeDeflateCard(payload) {
+    const stream = new Blob([base64UrlToBytes(payload)]).stream()
+        .pipeThrough(new DecompressionStream('deflate-raw'));
+    const reader = stream.getReader();
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    let size = 0;
+    let json = '';
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > MAX_SHARE_BYTES) {
+            await reader.cancel();
+            throw new Error('Share payload exceeds the size limit');
+        }
+        json += decoder.decode(value, { stream: true });
+    }
+    const [p, n] = JSON.parse(json + decoder.decode());
+    return expandCard({ p, n });
 }
 
 function decodeCardFromParams(params) {
@@ -247,20 +330,93 @@ let editModeIsList = false;
 
 const menuShell = document.getElementById('menu-shell');
 const menuToggleBtn = document.getElementById('menu-toggle-btn');
+const commandList = document.getElementById('command-list');
+const commandRows = Array.from(commandList.querySelectorAll('.command-row'));
+let expandedCommand = null;
+let activeDialog = null;
 
-function openMenu() {
-    menuShell.classList.add('open');
-    menuToggleBtn.setAttribute('aria-expanded', 'true');
+function openDialog(overlayId, triggerId, focusId, closeId) {
+    const overlay = document.getElementById(overlayId);
+    if (activeDialog?.overlay === overlay) return;
+    const previous = activeDialog;
+    const previousFocus = previous ? document.activeElement : null;
+    if (previous) previous.overlay.style.display = 'none';
+    activeDialog = { overlay, triggerId, closeId, previous, previousFocus };
+    overlay.style.display = 'flex';
+    document.getElementById(focusId).focus();
+}
+
+function closeDialog() {
+    if (!activeDialog) return;
+    const { overlay, triggerId, previous, previousFocus } = activeDialog;
+    activeDialog = previous;
+    overlay.style.display = 'none';
+    if (previous) {
+        previous.overlay.style.display = 'flex';
+        previousFocus.focus();
+        return;
+    }
+    const trigger = document.getElementById(triggerId);
+    (trigger.getClientRects().length && !trigger.disabled ? trigger : menuToggleBtn).focus();
+}
+
+function handleDialogKey(event) {
+    if (event.key === 'Escape') {
+        event.preventDefault();
+        document.getElementById(activeDialog.closeId).click();
+    } else if (event.key === 'Tab') {
+        const controls = Array.from(activeDialog.overlay.querySelectorAll('a[href], button, input, select, textarea'))
+            .filter(control => !control.disabled && control.tabIndex >= 0 && control.getClientRects().length);
+        if (!controls.length) return;
+        const index = controls.indexOf(document.activeElement);
+        if (index < 0 || (event.shiftKey ? index === 0 : index === controls.length - 1)) {
+            event.preventDefault();
+            (event.shiftKey ? controls.at(-1) : controls[0]).focus();
+        }
+    }
 }
 
 function closeMenu() {
-    menuShell.classList.remove('open');
-    menuToggleBtn.setAttribute('aria-expanded', 'false');
+    if (!expandedCommand) return;
+    const section = document.getElementById(expandedCommand.getAttribute('aria-controls'));
+    const restoreFocus = section.contains(document.activeElement);
+    section.hidden = true;
+    expandedCommand.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) expandedCommand.focus();
+    expandedCommand = null;
 }
 
-menuToggleBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    menuShell.classList.contains('open') ? closeMenu() : openMenu();
+menuToggleBtn.addEventListener('click', () => {
+    closeMenu();
+    commandList.hidden = !commandList.hidden;
+    menuToggleBtn.setAttribute('aria-expanded', String(!commandList.hidden));
+});
+
+function markCommand(row) {
+    commandRows.forEach(command => command.classList.toggle('is-current', command === row));
+}
+
+commandRows.forEach(row => {
+    row.addEventListener('focus', () => markCommand(row));
+    row.addEventListener('click', () => {
+        markCommand(row);
+        const wasExpanded = expandedCommand === row;
+        closeMenu();
+        const sectionId = row.getAttribute('aria-controls');
+        if (!sectionId || wasExpanded) return;
+        const section = document.getElementById(sectionId);
+        section.hidden = false;
+        row.setAttribute('aria-expanded', 'true');
+        expandedCommand = row;
+        Array.from(section.querySelectorAll('button')).filter(button => button.getClientRects().length)
+            .forEach((button, index) => {
+                button.dataset.key = String(index + 1);
+                button.setAttribute('aria-keyshortcuts', button.dataset.key);
+            });
+        const firstControl = Array.from(section.querySelectorAll('input, button'))
+            .find(control => control.getClientRects().length);
+        firstControl?.focus();
+    });
 });
 
 document.addEventListener('click', (event) => {
@@ -268,19 +424,73 @@ document.addEventListener('click', (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') closeMenu();
+    if (event.isComposing) return;
+    if (activeDialog) {
+        handleDialogKey(event);
+        return;
+    }
+    const focusedPanel = event.target.closest?.('#info-panel.node-panel');
+    if (event.key === 'Escape') {
+        if (focusedPanel || event.target.closest?.('#info-panel.profile-editing')) {
+            document.getElementById('close-panel-btn').click();
+        }
+        else closeMenu();
+        return;
+    }
+    if (focusedPanel && isEditingNode && !event.defaultPrevented && /^[1-6]$/.test(event.key) &&
+        !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+        !event.target.closest('input, textarea, select, [contenteditable]')) {
+        const fields = ['#node-parent input', '#node-title', '#node-category', '#node-level',
+            editModeIsList ? '#edit-mode-btn' : '#node-tags', '#node-desc'];
+        const field = focusedPanel.querySelector(fields[Number(event.key) - 1]);
+        if (field) {
+            event.preventDefault();
+            field.focus();
+        }
+        return;
+    }
+    if (commandList.hidden || event.defaultPrevented || event.repeat ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        event.target.closest?.('input, textarea, select, [contenteditable], #info-panel')) return;
+    const section = expandedCommand && document.getElementById(expandedCommand.getAttribute('aria-controls'));
+    const candidates = section ? Array.from(section.querySelectorAll('button')) : commandRows;
+    const available = candidates.filter(row => !row.disabled && row.getClientRects().length);
+    const shortcut = available.find(row => row.dataset.key === event.key);
+    if (shortcut) {
+        event.preventDefault();
+        shortcut.focus();
+        shortcut.click();
+        return;
+    }
+    if (event.key === 'Enter' && event.target === document.body && !section) {
+        const selected = available.find(row => row.classList.contains('is-current'));
+        if (selected) {
+            event.preventDefault();
+            selected.focus();
+            selected.click();
+        }
+        return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    if ((!menuShell.contains(event.target) && event.target !== document.body) || !available.length) return;
+    event.preventDefault();
+    const current = available.indexOf(document.activeElement);
+    const next = event.key === 'ArrowDown' ? current + 1 : (current < 0 ? available.length : current) - 1;
+    available[(next + available.length) % available.length].focus();
 });
 
-document.getElementById('search-mode-btn').addEventListener('click', () => {
+document.getElementById('search-mode-btn').addEventListener('click', event => {
     searchModeIsList = !searchModeIsList;
+    event.currentTarget.setAttribute('aria-pressed', String(searchModeIsList));
     document.getElementById('search-input').style.display = searchModeIsList ? 'none' : 'block';
     document.getElementById('search-tag-cloud').style.display = searchModeIsList ? 'flex' : 'none';
     if(searchModeIsList) renderSearchTags();
 });
 
-document.getElementById('edit-mode-btn').addEventListener('click', () => {
+document.getElementById('edit-mode-btn').addEventListener('click', event => {
     if(isPreviewMode) return;
     editModeIsList = !editModeIsList;
+    event.currentTarget.setAttribute('aria-pressed', String(editModeIsList));
     document.getElementById('node-tags').style.display = editModeIsList ? 'none' : 'block';
     document.getElementById('edit-tag-cloud').style.display = editModeIsList ? 'flex' : 'none';
     if(editModeIsList) renderEditTags();
@@ -330,6 +540,7 @@ function renderEditTags() {
 
 function saveSkillsToLocal() {
     if(isPreviewMode) return;
+    renderTextNodes();
     localStorage.setItem(MY_CARD_STORAGE_KEY, JSON.stringify(buildCardData()));
 }
 
@@ -389,15 +600,19 @@ function parseAndRenderData(savedDataStr) {
         createNodeMesh(id, parentIds, x, y, z, data.title || data.t || '', data.desc || data.d || '', data.tags || data.tg || "", data.category || 'skill', data.level || 2);
     });
     updateIdentityCard();
+    openCardPanel(centerSphere);
     if (typeof scheduleAutoFit === 'function') scheduleAutoFit();
 }
 
 async function loadSkills() {
     const params = new URLSearchParams(window.location.search);
-    if ([SHARE_PARAM_ZIP, SHARE_PARAM_ZIP_B64, SHARE_PARAM_COMPACT, SHARE_PARAM_LEGACY].some(name => params.has(name))) {
+    const fragment = new URLSearchParams(window.location.hash.slice(1));
+    if (fragment.has(SHARE_PARAM_DEFLATE) || [SHARE_PARAM_ZIP, SHARE_PARAM_ZIP_B64, SHARE_PARAM_COMPACT, SHARE_PARAM_LEGACY].some(name => params.has(name))) {
         setPreviewMode(true);
         try {
-            const cardData = decodeCardFromParams(params);
+            const cardData = fragment.has(SHARE_PARAM_DEFLATE)
+                ? await decodeDeflateCard(fragment.get(SHARE_PARAM_DEFLATE))
+                : decodeCardFromParams(params);
             if (!isValidCardData(cardData)) throw new Error('Invalid card data');
             parseAndRenderData(JSON.stringify(cardData));
             currentViewingCard = { data: cardData, sourceUrl: window.location.href, sourceType: 'link' };
@@ -415,7 +630,6 @@ async function loadSkills() {
     const savedData = localStorage.getItem(MY_CARD_STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     if (savedData) { parseAndRenderData(savedData); }
 }
-loadSkills();
 window.addEventListener('load', () => {
     document.body.classList.add('ready');
 });
@@ -431,35 +645,44 @@ function addSkillNode() {
 
 const QR_MAX_URL_LENGTH = 2900; // QR capacity at the lowest error-correction level is ~2953 bytes
 
-function makeShareUrl(cardData) {
+async function makeShareUrl(cardData) {
     const sharePage = new URL(window.location.href);
     sharePage.search = '';
     sharePage.hash = '';
-    const [paramName, paramValue] = encodeCardForUrl(cardData);
+    const compact = compactCard(cardData);
+    const [paramName, paramValue] = encodeCardForUrl(compact);
     sharePage.searchParams.set(paramName, paramValue);
-    return sharePage.toString();
+    const fallback = sharePage.toString();
+    const compressed = await encodeDeflateCard(compact);
+    if (!compressed) return fallback;
+    sharePage.search = '';
+    sharePage.hash = `${SHARE_PARAM_DEFLATE}=${compressed}`;
+    return sharePage.href.length <= fallback.length ? sharePage.href : fallback;
 }
 
 // A big card cannot fit in a QR code, so progressively strip the heaviest parts until it does.
 // Returns { url, note } or null if even the skeleton is too large.
-function makeQrShare(fullData, fullUrl) {
+async function makeQrShare(fullData, fullUrl) {
     if (fullUrl.length <= QR_MAX_URL_LENGTH) return { url: fullUrl, note: '' };
     const lite = JSON.parse(JSON.stringify(fullData));
     lite.nodes.forEach(node => { node.desc = ''; });
-    let url = makeShareUrl(lite);
+    let url = await makeShareUrl(lite);
     if (url.length <= QR_MAX_URL_LENGTH) return { url, note: 'QR contains a lite version (no node descriptions). The link above has everything.' };
     lite.nodes.forEach(node => { node.tags = []; });
     lite.profile.intro = '';
-    url = makeShareUrl(lite);
+    url = await makeShareUrl(lite);
     if (url.length <= QR_MAX_URL_LENGTH) return { url, note: 'QR contains a minimal version (no descriptions, tags or intro). The link above has everything.' };
     return null;
 }
 
-document.getElementById('share-btn').addEventListener('click', () => {
-    const shareButton = document.getElementById('share-btn'); shareButton.innerText = "CREATING...";
-    const dataToShare = buildSharedCardData();
+document.getElementById('share-btn').addEventListener('click', async () => {
+    const shareButton = document.getElementById('share-btn');
+    shareButton.disabled = true;
+    const label = document.getElementById('share-command-label');
+    label.innerText = "Preparing...";
     try {
-        const shareUrl = makeShareUrl(dataToShare);
+        const dataToShare = buildSharedCardData();
+        const shareUrl = await makeShareUrl(dataToShare);
         if (shareUrl.length > 12000) {
             alert("Payload too large. Reduce the node count or metadata before serialization.");
             return;
@@ -468,10 +691,9 @@ document.getElementById('share-btn').addEventListener('click', () => {
         document.getElementById('share-link-input').value = shareUrl;
         const qrContainer = document.getElementById('qr-container'); qrContainer.innerHTML = ''; qrContainer.style.cssText = '';
         const qrNote = document.getElementById('qr-note'); qrNote.textContent = '';
-        document.getElementById('qr-modal-overlay').style.display = 'flex';
         try {
             if (typeof QRCodeStyling === 'undefined') throw new Error('QR Code library unavailable');
-            const qrShare = makeQrShare(dataToShare, shareUrl);
+            const qrShare = await makeQrShare(dataToShare, shareUrl);
             if (!qrShare) throw new Error('Link too long for a QR code');
             qrNote.textContent = qrShare.note;
             const size = qrShare.url.length > 1200 ? 320 : 250; // denser codes need more pixels to scan
@@ -487,10 +709,16 @@ document.getElementById('share-btn').addEventListener('click', () => {
                 : 'QR Code service is temporarily unavailable. Please use the fallback URL below.';
             qrContainer.style.cssText = 'color: var(--text-color); background: transparent; padding: 28px 0; font-size: 13px;';
         }
-    } catch (error) { alert("Failed to create the share link."); } finally { shareButton.innerText = "Share"; }
+        openDialog('qr-modal-overlay', 'share-btn', 'share-link-input', 'close-qr-btn');
+    } catch (error) {
+        alert("Failed to create the share link.");
+    } finally {
+        label.innerText = "Share";
+        shareButton.disabled = false;
+    }
 });
 
-document.getElementById('close-qr-btn').addEventListener('click', () => document.getElementById('qr-modal-overlay').style.display = 'none');
+document.getElementById('close-qr-btn').addEventListener('click', closeDialog);
 
 document.getElementById('copy-link-btn').addEventListener('click', async () => {
     const shareLinkInput = document.getElementById('share-link-input');
@@ -538,10 +766,12 @@ function showToast(message) {
     showToast.timer = setTimeout(() => toast.classList.remove('show'), 2200);
 }
 
-// "Save Card" lives in the top-right bar so it is always one tap away while viewing someone's card.
 function updateQuickSave() {
     const quick = document.getElementById('save-card-quick-btn');
     if (quick) quick.style.display = isPreviewMode && currentViewingCard ? 'block' : 'none';
+    if (!commandRows.some(row => row.classList.contains('is-current') && row.style.display !== 'none')) {
+        markCommand(commandRows.find(row => row.style.display !== 'none'));
+    }
     setSaveCardButtonState();
 }
 
@@ -551,8 +781,7 @@ function setSaveCardButtonState() {
     const id = currentViewingCard?.id || currentViewingCard?.data?.id || currentViewingCard?.sourceUrl;
     const saved = !!id && getCardBook().some(card => card.id === id);
     button.innerText = saved ? 'Update Saved Card' : 'Save This Card';
-    const quick = document.getElementById('save-card-quick-btn');
-    if (quick) quick.innerText = saved ? 'Saved ✓' : 'Save Card';
+    document.getElementById('save-command-label').innerText = saved ? 'Saved' : 'Save card';
 }
 
 function cardName(card) {
@@ -636,7 +865,7 @@ function openSavedCard(cardId) {
     currentViewingCard = saved;
     setPreviewMode(true);
     document.getElementById('preview-btn').style.display = 'none';
-    document.getElementById('card-book-overlay').style.display = 'none';
+    closeDialog();
     setSaveCardButtonState();
 }
 
@@ -651,8 +880,7 @@ function saveCurrentCardToBook() {
     if (!writeCardBook(cards)) return;
     const button = document.getElementById('save-card-btn');
     button.innerText = 'Card Saved';
-    const quick = document.getElementById('save-card-quick-btn');
-    if (quick) quick.innerText = 'Saved ✓';
+    document.getElementById('save-command-label').innerText = 'Saved';
     showToast('Saved to your Cards book');
     setTimeout(setSaveCardButtonState, 1500);
     renderCardBook();
@@ -660,23 +888,39 @@ function saveCurrentCardToBook() {
 
 document.getElementById('card-book-btn').addEventListener('click', () => {
     renderCardBook();
-    document.getElementById('card-book-overlay').style.display = 'flex';
     closeMenu();
+    openDialog('card-book-overlay', 'card-book-btn', 'close-card-book-btn', 'close-card-book-btn');
 });
 document.getElementById('card-book-search').addEventListener('input', renderCardBook);
-document.getElementById('close-card-book-btn').addEventListener('click', () => document.getElementById('card-book-overlay').style.display = 'none');
+document.getElementById('close-card-book-btn').addEventListener('click', closeDialog);
 document.getElementById('card-book-overlay').addEventListener('click', event => {
-    if (event.target.id === 'card-book-overlay') event.currentTarget.style.display = 'none';
+    if (event.target === event.currentTarget) closeDialog();
 });
 document.getElementById('save-card-btn').addEventListener('click', saveCurrentCardToBook);
 document.getElementById('save-card-quick-btn').addEventListener('click', saveCurrentCardToBook);
 document.getElementById('fit-view-btn').addEventListener('click', () => { fitView(); closeMenu(); });
+document.getElementById('text-profile-btn').addEventListener('click', () => openCardPanel(centerSphere));
+document.getElementById('edit-profile-btn').addEventListener('click', () => {
+    openCardPanel(centerSphere, true);
+    document.getElementById('profile-name').focus();
+});
+document.getElementById('edit-node-btn').addEventListener('click', () => {
+    if (!currentNodeData || isPreviewMode) return;
+    openCardPanel(currentNodeData.mesh, true);
+    document.getElementById('node-title').focus();
+});
+document.getElementById('text-view-btn').addEventListener('click', event => {
+    const textMode = document.body.classList.toggle('text-mode');
+    document.body.classList.toggle('ascii-mode', !textMode);
+    document.getElementById('text-view').hidden = !textMode;
+    document.getElementById('graph-commands').hidden = textMode;
+    event.currentTarget.textContent = textMode ? 'ASCII graph' : 'Text list';
+    if (!textMode) fitView();
+    closeMenu();
+});
 document.getElementById('close-panel-btn').addEventListener('click', () => {
-    const panel = document.getElementById('info-panel');
-    panel.style.opacity = '0';
-    setTimeout(() => { if (panel.style.opacity === '0') panel.style.display = 'none'; }, 150);
-    currentNodeData = null;
-    updateSelectionVisual();
+    openCardPanel(centerSphere);
+    if (!isPreviewMode) document.getElementById('edit-profile-btn').focus({ preventScroll: true });
 });
 
 document.getElementById('export-btn').addEventListener('click', () => {
@@ -703,7 +947,7 @@ document.getElementById('import-card-input').addEventListener('change', event =>
             const name = imported.profile?.name || 'Unnamed Card';
             const nodeCount = Array.isArray(imported) ? imported.length : imported.nodes.length;
             document.getElementById('import-preview-text').textContent = `Importing "${name}" with ${nodeCount} nodes. This will overwrite your current state. No rollback.`;
-            document.getElementById('import-modal-overlay').style.display = 'flex';
+            openDialog('import-modal-overlay', 'import-btn', 'cancel-import-btn', 'cancel-import-btn');
         } catch {
             alert('Invalid contact JSON. Schema validation failed.');
         }
@@ -713,12 +957,12 @@ document.getElementById('import-card-input').addEventListener('change', event =>
 });
 document.getElementById('cancel-import-btn').addEventListener('click', () => {
     pendingImportData = null;
-    document.getElementById('import-modal-overlay').style.display = 'none';
+    closeDialog();
 });
 document.getElementById('confirm-import-btn').addEventListener('click', () => {
     if (pendingImportData) loadCardIntoEditor(pendingImportData);
     pendingImportData = null;
-    document.getElementById('import-modal-overlay').style.display = 'none';
+    closeDialog();
 });
 
 document.getElementById('preview-btn').addEventListener('click', (event) => {
@@ -738,11 +982,6 @@ document.getElementById('add-node-btn').addEventListener('click', () => {
     addSkillNode(); closeMenu();
 });
 
-document.getElementById('profile-img-url').addEventListener('input', (e) => {
-    const value = e.target.value.trim();
-    document.getElementById('profile-img-preview').src = safeImageUrl(value);
-});
-
 const profileIntroUrlInput = document.getElementById('profile-intro-urls');
 profileIntroUrlInput.addEventListener('input', (e) => {
     const value = e.target.value.trim();
@@ -756,19 +995,19 @@ profileIntroUrlInput.addEventListener('input', (e) => {
 document.getElementById('save-btn').addEventListener('click', () => {
     if (isPreviewMode) return;
     if (isEditingProfile) {
-        profileData.name = document.getElementById('profile-name').value;
-        profileData.org = document.getElementById('profile-org').value;
-        profileData.edu = document.getElementById('profile-edu').value;
-        profileData.intro = document.getElementById('profile-intro').value;
         const introUrl = document.getElementById('profile-intro-urls').value.trim();
         if (introUrl && !/^https?:\/\//i.test(introUrl)) {
             alert('Intro URL must start with http:// or https://');
             return;
         }
+        profileData.name = document.getElementById('profile-name').value;
+        profileData.org = document.getElementById('profile-org').value;
+        profileData.edu = document.getElementById('profile-edu').value;
+        profileData.intro = document.getElementById('profile-intro').value;
         profileData.introUrl = introUrl;
         profileData.imgUrl = document.getElementById('profile-img-url').value.trim(); // keep empty instead of saving a placeholder URL
         updateIdentityCard();
-    } else if (currentNodeData) {
+    } else if (isEditingNode && currentNodeData) {
         const selectedParentOptions = Array.from(document.querySelectorAll('#node-parent input:checked')).map(box => box.value);
         currentNodeData.parentIds = selectedParentOptions.length > 0 ? selectedParentOptions : ['center'];
         
@@ -782,9 +1021,9 @@ document.getElementById('save-btn').addEventListener('click', () => {
         currentNodeData.tags = document.getElementById('node-tags').value.split(',').map(t => t.trim()).filter(t => t);
         currentNodeData.desc = document.getElementById('node-desc').value;
         updateNodeLines(currentNodeData); 
-    }
-    document.getElementById('info-panel').style.display = 'none';
+    } else return;
     saveSkillsToLocal();
+    openCardPanel(centerSphere);
     
     if(searchModeIsList) renderSearchTags();
 });
@@ -808,3 +1047,6 @@ document.getElementById('theme-btn').addEventListener('click', () => {
     toggleThemeMode();
     closeMenu();
 });
+
+openCardPanel(centerSphere);
+loadSkills();

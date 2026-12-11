@@ -18,7 +18,7 @@ You don't need an account, and nothing is uploaded anywhere. Your card is stored
 
 ### 1. Fill in your profile
 
-Click the **sphere in the centre** to open your profile. Add your name, organization, education and a short intro. You can also add a profile picture URL and a link to your own website. Press **Save Changes**.
+Select **Edit profile** in the right-hand **My Profile** panel. The panel shows node details when you select a node and returns to your profile when you close the details. Add your name, organization, education and a short intro. You can also add a profile picture URL and a link to your own website. Press **Save Changes**.
 
 ![The profile panel](docs/images/profile.png)
 
@@ -26,8 +26,8 @@ Click the **sphere in the centre** to open your profile. Add your name, organiza
 
 Each node is one thing you want to show: a skill, a project, a certificate.
 
-1. Open the menu (**☰**, top left) and press **+ Node**.
-2. Click the new node to edit it, then press **Save Changes**.
+1. Select **[1] Add node** in the left menu.
+2. Select the new node, choose **Edit node**, then press **Save Changes**.
 
 ![The node panel, with two dependencies selected](docs/images/node-panel.png)
 
@@ -44,13 +44,15 @@ To remove a node, open it and press **Delete Node**.
 
 ### 3. Share it
 
-Press **Share** (top right). You get a link and a QR code.
+Select **[4] Share** in the left menu. You get a link and a QR code.
 
 ![The share window with a QR code and a copy button](docs/images/share.png)
 
 Press **Copy** to copy the link, or let someone scan the QR code.
 
-**Choose what to share first.** In the menu, under **Share Options**, untick anything you don't want others to see (name, organization, education, intro, picture URL, website, or the node descriptions). Only the ticked items go into the link.
+The browser compares encodings and uses the shortest URL. With DEFLATE, the card lives in the URL's `#d=` fragment and the recipient's browser decompresses it directly. The `did:local` card identifier is preserved, and existing share links still open.
+
+**Choose what to share first.** Under **[7] Settings > Share Options**, untick anything you don't want others to see (name, organization, education, intro, picture URL, website, or the node descriptions). Only the ticked items go into the link.
 
 ---
 
@@ -58,7 +60,7 @@ Press **Copy** to copy the link, or let someone scan the QR code.
 
 - **Rotate:** drag (in 3D view). **Zoom:** scroll or pinch. **Pan:** right-click drag, or two fingers.
 - **Tap or click a node** to open it. On a phone you don't have to hit it exactly; the nearest node is picked.
-- If part of the tree is off screen, open the menu and press **Fit View**.
+- If part of the tree is off screen, select **[3] View > Fit View** in graph view.
 - In **2D View**, dragging spins the whole tree around the centre instead.
 - Nodes arrange themselves. Press **Physics: OFF** to freeze them where they are.
 - **2D View** flattens the tree. **3D View** brings it back.
@@ -66,7 +68,7 @@ Press **Copy** to copy the link, or let someone scan the QR code.
 
 ## The menu
 
-![The menu](docs/images/menu.png)
+Use the numbered commands on the left. Use the number keys or move with Up and Down, then press Enter. Escape closes a submenu. The ASCII graph opens by default and supports 2D and 3D. Select **[3] View > Text list** for a list of nodes and dependencies.
 
 | Button | What it does |
 |--------|--------------|
@@ -79,15 +81,15 @@ Press **Copy** to copy the link, or let someone scan the QR code.
 | **Export** | Download your card as a `.json` file |
 | **Import** | Load a `.json` card (see *Back up your card*) |
 | **Share Options** | Choose what goes into the link |
-| **Search Tag…** | Dim every node that doesn't have the tag you type. **Clear** resets it. The **≡** button shows all tags as a list. |
+| **Search Tag…** | Dim every node that doesn't have the tag you type. **Clear** resets it. The **Tags** button shows all tags as a list. |
 
 ## Cards from other people
 
 When you open someone's link, you see their card in read-only mode. Click nodes to read the details.
 
-To keep a card, press **Save Card** at the top right (it replaces the Share button while you're looking at someone else's card). Saved cards go into your **Cards book** (the **Cards** button, top right).
+To keep a card, select **[4] Save card** when viewing a shared card. Open saved cards from **[5] Cards**.
 
-Tapping a node shows its details as plain text, with a close button (**×**) to dismiss it.
+Tapping a node shows its details as plain text, with a close button (**`[x]`**) to dismiss it.
 
 ![The Cards book](docs/images/cards-book.png)
 
